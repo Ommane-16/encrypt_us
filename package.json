@@ -1,0 +1,7 @@
+{
+  "name": "encryptus",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A web-based secure media-sharing and messaging project.",
+  "license": "UNLICENSED"
+}
