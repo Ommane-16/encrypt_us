@@ -1,0 +1,18 @@
+# Testing strategy and actual results (last full run, same working tree as this archive)
+
+| Suite | Command | Result | What it is (and is not) |
+|---|---|---|---|
+| Crypto | `cd packages/crypto && npm test` | **28 / 28 pass** (+ strict `tsc`) | Web Crypto + Argon2id module: round trips, tamper/truncate/reorder/splice, envelopes, signing, safety numbers, backup |
+| API unit/integration (default) | `cd apps/api && npm test` | **99 / 99 pass** | Services against an **in-memory Prisma fake**: keys, media, sender auth, full client workflow (real web client code against real services), config gate. The fake is NOT a database |
+| API over HTTP | `npm run test:e2e` | **24 / 24 pass** | Real `AppModule` + real `configureApp` (helmet, CORS, trust-proxy) + passport + CSRF guard + throttler via supertest; fake persistence |
+| PostgreSQL | `npm run test:pg` (non-root user) | **40 / 40 pass** | Real PostgreSQL (embedded binaries), real migrations, real concurrent connections: secure links (limits 1/2/5, lockout, 30 randomized interleavings), audit chain + checkpoints + migration backfill, least-privilege roles. Raw SQL via `pg`, **not Prisma Client** |
+| Real browser | `npm run build` in apps/web, then `npm run test:browser` | **11 / 11 pass** (last undisturbed run) | Chromium (Playwright API, bundled Chromium), production SPA build, production CSP parsed from `nginx.conf`, independent contexts (profiles) with real IndexedDB/Web Crypto/Argon2 WASM; fake persistence behind the API. History: individual scenarios were flaky in earlier runs (timing/rate-limit/navigation artefacts, fixed in the tests); do not run two suites at once on a small machine |
+| Static | `tsc -b` (web), `tsc --noEmit -p tsconfig.build.json` (api), `oxlint` | web clean; api: 5 `TS7006` implicit-any errors only because Prisma Client could not be generated offline (none elsewhere); oxlint 0 errors / 17 warnings | |
+| Dependencies | `npm audit --omit=dev` ×3 | **0 vulnerabilities** | Full `npm audit` (api) still lists 2 high findings (`tmp`, `undici` via dev-only `@nestjs/mau`); not shipped in the runtime image (`npm ci --omit=dev`). Accepted, build-time only |
+| Secrets | pattern grep | none found (placeholders/test constants only) | Not a substitute for gitleaks (in CI definition) |
+| Backup/restore drill | scripted run (see BACKUP_AND_DISASTER_RECOVERY.md) | pass | Run manually on real PostgreSQL; not part of `npm test` |
+
+**Browser scenarios covered**: profile isolation; keys non-extractable in IndexedDB; cookie httpOnly/SameSite; encrypted send with request/DB inspection (no plaintext, no passphrase, no private JWK); recipient decrypts locally, bytes identical; outsider denied on every media route; tampered ciphertext refused; key-change warning (cannot mark verified); recovery in a third profile (wrong passphrase refused); revocation; session expiry → login; logout invalidates cookie; no CSP violations.
+**Not covered in a browser**: Firefox/WebKit; mobile layouts; concurrent secure-link access (covered on PostgreSQL instead); QR camera scan; the contact-verification success path through the UI (covered in the client workflow tests); keyboard/accessibility audits (labels and roles were added, no automated a11y run).
+**Test changes you should know about**: 5 mock-based secure-link tests were replaced by PostgreSQL tests (the mocks asserted behaviour that production rolls back); 3 auth tests were rewritten for Argon2id/sessions; one mock was extended for the idempotent-send lookup. Assertions were not weakened.
+**Not performed**: container scans, DAST/fuzzing beyond the format-mutation tests, load testing, Prisma-Client-against-PostgreSQL, CI execution.

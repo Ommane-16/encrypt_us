@@ -1,0 +1,28 @@
+{
+  "name": "encrypt-us",
+  "version": "1.0.0",
+  "private": true,
+  "description": "High-Security Encrypted Media Transfer Platform",
+  "scripts": {
+    "dev": "concurrently \"npm run dev:api\" \"npm run dev:web\"",
+    "dev:api": "cd apps/api && npm run start:dev",
+    "dev:web": "cd apps/web && npm run dev",
+    "dev:admin": "cd apps/admin && npm run dev",
+    "build": "npm run build:api && npm run build:web",
+    "build:api": "cd apps/api && npm run build",
+    "build:web": "cd apps/web && npm run build",
+    "db:generate": "cd apps/api && npx prisma generate",
+    "db:migrate": "cd apps/api && npx prisma migrate dev",
+    "db:push": "cd apps/api && npx prisma db push",
+    "db:seed": "cd apps/api && npx ts-node prisma/seed.ts",
+    "db:studio": "cd apps/api && npx prisma studio",
+    "test": "npm run test:crypto && cd apps/api && npm test",
+    "test:e2e": "cd apps/api && npm run test:e2e",
+    "lint": "cd apps/api && npm run lint",
+    "test:crypto": "cd packages/crypto && npm test",
+    "typecheck": "cd packages/crypto && npx tsc -p tsconfig.json && cd ../../apps/web && npx tsc -b"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.0"
+  }
+}
