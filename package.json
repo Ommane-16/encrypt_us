@@ -8,7 +8,7 @@
     "dev:api": "cd apps/api && npm run start:dev",
     "dev:web": "cd apps/web && npm run dev",
     "dev:admin": "cd apps/admin && npm run dev",
-    "build": "npm run build:api && npm run build:web",
+    "build": "npm run build:api && npm run build:web && cd apps/admin && npm run build",
     "build:api": "cd apps/api && npm run build",
     "build:web": "cd apps/web && npm run build",
     "db:generate": "cd apps/api && npx prisma generate",
@@ -16,13 +16,24 @@
     "db:push": "cd apps/api && npx prisma db push",
     "db:seed": "cd apps/api && npx ts-node prisma/seed.ts",
     "db:studio": "cd apps/api && npx prisma studio",
-    "test": "npm run test:crypto && cd apps/api && npm test",
+    "test": "npm run test:crypto && npm run test:transfer && cd apps/api && npm test",
     "test:e2e": "cd apps/api && npm run test:e2e",
     "lint": "cd apps/api && npm run lint",
     "test:crypto": "cd packages/crypto && npm test",
-    "typecheck": "cd packages/crypto && npx tsc -p tsconfig.json && cd ../../apps/web && npx tsc -b"
+    "typecheck": "cd packages/crypto && npx tsc -p tsconfig.json && cd ../transfer && npx tsc -p tsconfig.check.json && cd ../../apps/api && npx tsc --noEmit -p tsconfig.build.json && cd ../web && npx tsc -b && cd ../admin && npx tsc -b",
+    "install:all": "npm install",
+    "test:transfer": "cd packages/transfer && npx vitest run",
+    "test:pg": "cd apps/api && npm run test:pg",
+    "test:all": "npm run typecheck && npm test && npm run test:e2e && npm run test:pg"
   },
   "devDependencies": {
     "concurrently": "^9.1.0"
-  }
+  },
+  "workspaces": [
+    "packages/crypto",
+    "packages/transfer",
+    "apps/api",
+    "apps/web",
+    "apps/admin"
+  ]
 }

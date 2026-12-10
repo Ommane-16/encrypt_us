@@ -1,0 +1,21 @@
+{
+  "name": "@encryptus/transfer",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Chunked, resumable, bounded-memory encrypted transfer protocol: server storage service, HTTP handler, browser client.",
+  "main": "src/index.ts",
+  "scripts": {
+    "test": "vitest run",
+    "bench": "node --experimental-strip-types bench/transfer-bench.ts",
+    "typecheck": "tsc -p tsconfig.check.json",
+    "test:browser": "node test-browser/transfer.browser.mjs"
+  },
+  "dependencies": {
+    "@encryptus/crypto": "*"
+  },
+  "devDependencies": {
+    "vitest": "^4.1.11",
+    "typescript": "^5.9.3"
+  }
+}

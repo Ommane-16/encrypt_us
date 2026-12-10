@@ -1,138 +1,79 @@
 # EncryptUs — Implementation & Production Audit Status
 
-**Current Status**: **Release Candidate (Ready for Production Freeze as ENCRYPTUS CORE WEB V1)**  
-**Version**: `1.0.0-rc1`  
-**Date of Audit**: November 2026  
+**Current Status:** Development build / release candidate. **NOT production-ready.**
 
----
+**Version:** V9 baseline
+**Audit Date:** December 2026
 
-## 1. Completed and Verified Functionality
+## 1. Implemented Functionality
 
-- [x] **Client-Side AES-256-GCM Encryption**: Media files are encrypted in the browser (Web Crypto) before transmission. V2 media uses 1 MiB authenticated chunks with a random FEK; legacy media used a single AES-GCM operation and a server-held key.
-- [x] **Authenticated Streaming & Decryption**: In-memory decryption within browser sandboxed memory; blob URLs rendered into strict viewer elements (`video`, `img`, `audio`) with `nodownload`, `nofullscreen`, and context menu suppression.
-- [x] **Secure Access Links & QR Code Sharing**: Opaque 256-bit entropy tokens (`crypto.randomBytes(32)`), zero-network client-side SVG QR code generation without 3rd-party leaks.
-- [x] **Access Policies**:
-  - Expiration time enforcement (server-side timestamp validation).
-  - Maximum view limits (atomic enforcement preventing concurrent race conditions).
-  - View duration timers and burn-on-read revocation.
-  - Dynamic client-side watermark overlay displaying recipient identity, session ID, and timestamp.
-- [x] **Direct & Group Conversations**: Messaging between verified identities with conversation membership access controls and message history pagination.
-- [x] **Tamper-evident audit log** (implemented and tested on PostgreSQL): DB-computed hash chain, append-only triggers, SQL verifier, externally anchored Ed25519 checkpoints. A database superuser can still rewrite history; only the external checkpoints detect that. See docs/AUDIT_INTEGRITY.md.
-- [x] **Production Multi-Stage Containerization**: Isolated Alpine Docker builds for API and Web with non-root runtime users, healthcheck endpoints, and reverse-proxy routing.
+The V9 codebase includes implementation of the following capabilities:
 
----
+- Browser-side encryption and recipient-specific file-key envelopes.
+- Chunked and resumable encrypted file transfers.
+- Individual and group end-to-end encrypted messaging workflows.
+- Real-time messaging infrastructure using WebSockets.
+- Secure sharing links with access policies.
+- Organization membership, roles, and tenant-isolation controls.
+- Administrative APIs and dashboard.
+- Account security features, including TOTP MFA and recovery codes.
+- Email verification and password-reset workflows.
+- PostgreSQL-backed persistence and audit logging.
+- Docker-based development and deployment configuration.
 
-## 2. Security Improvements Completed
+These are implementation claims based on the V9 project documentation, not independent security certification.
 
-1. **Eliminated 3rd-Party Token Leak via QR Generation**:
-   - *Previous state*: Web client requested `https://api.qrserver.com/v1/create-qr-code/?data=...`, leaking private access tokens and URLs to an external party.
-   - *Fix*: Integrated local, zero-network in-browser QR generation (`qrcode` library) and stripped external domain from Helmet Content Security Policy (`img-src 'self' data: blob:`).
+## 2. Security and Trust Model
 
-2. **Fixed BOLA/IDOR on Message Media Sharing & Recipient Authorization**:
-   - *Previous state*: `sendMessage` did not verify media ownership (allowing users to reference other users' media IDs) and failed to register conversation members in `MediaRecipient`. Consequently, legitimate recipients received 403 Forbidden upon attempting to view media.
-   - *Fix*: Enforced strict media ownership validation (`media.ownerId === senderId`) and automatic atomic recipient registration (`MediaRecipient.upsert`) for all conversation members upon sharing.
+EncryptUs is designed around recipient-side encryption. However, browser-based encryption has important trust limitations:
 
-3. **Resolved View-Count Race Conditions via Database Transactions**:
-   - *Previous state*: Single-use links and media max views limits were read and updated outside of atomic transactions, permitting concurrent requests to bypass view limits.
-   - *Fix*: Wrapped view verification, expiration state updates, and access count increments in atomic Prisma transactions (`$transaction`), preventing concurrent view exhaustion bypasses.
+- The server delivers the web application JavaScript. A compromised deployment could potentially serve malicious client code.
+- Public-key authenticity and key-transparency protections require further verification.
+- Browser security controls cannot prevent screenshots, physical photography, malware, or compromised operating systems.
+- Revocation and expiry can restrict future authorized access but cannot erase content already decrypted or copied.
+- End-to-end encryption limits server-side plaintext inspection and conventional content-based DLP.
 
-4. **Passphrase Brute-Force Rate Limiting & Permanent Lockout**:
-   - *Previous state*: Link passphrase challenges could be brute-forced up to global IP throttle limits without lockout.
-   - *Fix*: Tracked failed attempts per link; after 5 failed attempts, the link status is permanently updated to `REVOKED` and a `SECURITY_VIOLATION` event is recorded in the audit trail.
+See `SECURITY.md`, `docs/THREAT_MODEL.md`, and `docs/CRYPTOGRAPHIC_DESIGN.md`.
 
-5. **Hardened Authentication Input Validation & Failed Login Auditing**:
-   - *Previous state*: Backend lacked input schema checks for registration, allowing empty or malformed passwords. Failed logins did not log audit events.
-   - *Fix*: Added strict input validation for email syntax, username regex `^[a-zA-Z0-9_-]{3,30}$`, and password length (8-128 chars). Added `AUTH_LOGIN_FAILED` audit logging with IP capture.
+## 3. Verification Status
 
-6. **Media Upload Size Enforcements & Directory Traversal Protection**:
-   - *Previous state*: Multer had no upload size limits; filenames were not sanitized.
-   - *Fix*: Configured Multer with 100MB file size limit. Sanitized original filenames using `path.basename` and regex scrubbing. Storage files are strictly isolated using UUIDs with `.enc` extensions.
+V9 documentation reports passing crypto, transfer, API unit, HTTP E2E, and PostgreSQL integration test suites.
 
-7. **Object URL Memory Cleanup**:
-   - *Previous state*: Decrypted blob URLs lingered in browser memory when navigating away.
-   - *Fix*: Added `useEffect` cleanup handlers in `SecureViewerPage` and `LinkViewerPage` to immediately invoke `URL.revokeObjectURL`.
+These reported results have not all been independently rerun as part of this repository publication.
 
-8. **Production Health Checks & Secret Validation**:
-   - Added `/api/health` monitoring endpoint. Added fail-closed startup validation to prevent starting in production if `JWT_SECRET` is unset or insecure.
+The following still require release verification:
 
----
+- Real browser workflows using Playwright or equivalent.
+- Production Docker image builds and deployment validation.
+- CI execution and clean-install verification.
+- Actual SMTP delivery and password-reset workflow verification.
+- Browser memory and large-file transfer performance testing.
+- Independent security review and penetration testing.
+- Key transparency integration and verification.
+- Production storage configuration and disaster-recovery testing.
 
-## 3. Issues Found and Fixed
+Consult `docs/FEATURE_COMPLETION_MATRIX.md` and `docs/PRODUCTION_READINESS.md` for detailed status.
 
-| Component | Vulnerability / Bug | Severity | Resolution |
-| :--- | :--- | :--- | :--- |
-| **Media Controller** | Multipart upload payload mismatch (`@Body('metadata')` vs flat fields) causing upload crashes | High (Crash) | Reconstructed metadata fallback in controller; aligned `SecureSendModal` to send structured JSON. |
-| **Conversations** | IDOR: unverified `mediaId` attachment and missing recipient registration | Critical | Added ownership verification and automated recipient authorization in `ConversationsService`. |
-| **Secure Links** | Token leakage to third-party QR generation service (`api.qrserver.com`) | High | Replaced with client-side zero-network QR code generation. |
-| **Secure Links** | Unrestricted passphrase brute-forcing | High | Added 5-attempt threshold lockout with `SECURITY_VIOLATION` logging. |
-| **Secure Links** | Concurrent view-count race conditions | Medium | Wrapped status validation and counter updates inside `$transaction`. |
-| **Auth Service** | Missing input validation on registration; missing audit log on failed logins | Medium | Implemented regex validation, length checks, and `AUTH_LOGIN_FAILED` audit events. |
-| **Storage** | Unbounded upload file sizes in Multer interceptor | Medium | Enforced 100MB maximum file size limit. |
-| **Repository** | Missing root and API `.gitignore` | Low | Created comprehensive `.gitignore` files preventing accidental commit of secrets and media. |
+## 4. Known Release Gaps
 
----
+- WebAuthn/passkeys are not yet a completed release capability.
+- Key transparency is not fully integrated.
+- An S3-compatible production storage adapter requires release validation.
+- Production email delivery requires real SMTP configuration and testing.
+- Browser end-to-end and load testing remain necessary.
 
-## 4. Remaining Risks & Explicit Trust Model Limitations
+## 5. Production Deployment Requirements
 
-1. **Browser Platform Boundary (Inherent Web Limitation)**:
-   - A web application running in a standard desktop or mobile browser cannot enforce hardware DRM or OS-level `FLAG_SECURE`.
-   - Browser mitigations (dynamic watermarks, countdown timers, context-menu suppression) deter casual capture, but cannot prevent physical cameras photographing screens or compromised host OS screen scrapers.
-   - *Native mobile clients (iOS/Android) with hardware Enclave/Keystore are required for hardware-backed capture prevention.*
+Before production deployment:
 
-2. **Key custody and trust model (V2)**: New media is recipient-side encrypted, but this is NOT verified end-to-end encryption: the server delivers the web app's JavaScript, supplies public keys (no verification/transparency), and no sender signatures exist. Private keys live as non-extractable CryptoKeys in IndexedDB with no passphrase, backup or recovery. Legacy media (`encryptionVersion = 0`) is still server-key encrypted. See SECURITY.md "Trust model".
+1. Generate unique, high-entropy production secrets.
+2. Configure production PostgreSQL credentials, TLS, and restricted database roles.
+3. Configure HTTPS, strict CORS, secure cookies, CSP, and reverse-proxy headers.
+4. Apply reviewed Prisma migrations using `prisma migrate deploy`.
+5. Configure persistent storage, backups, and disaster recovery.
+6. Verify email delivery, monitoring, logging, and incident response.
+7. Complete browser testing, load testing, and independent security review.
 
-3. **Browser session storage**: RESOLVED. Sessions use httpOnly cookies + CSRF (see SECURITY.md §3). Old `localStorage` tokens are deleted on load.
+Never commit production environment files, private keys, credentials, user uploads, or database dumps.
 
----
-
-## 4a. V2 Recipient-Side Encryption — What Was Implemented and Verified
-
-Implemented: `UserPublicKey` + `MediaKeyEnvelope` models and migration; key register / list / rotate (password step-up) / revoke / lookup endpoints; `POST /media/e2ee` (ciphertext + envelopes in one transaction, completeness + checksum + authorization checks, idempotent retries); `GET /media/:id/envelope`, `POST /media/:id/open`, `GET /media/:id/ciphertext`, `POST /media/:id/envelopes`; revocation of envelopes; link envelopes; web `e2ee/` client (send, view, links, key setup, error taxonomy) wired into Secure Send, Secure Viewer, Link Viewer and Share Link; legacy path preserved and labelled.
-
-Verification actually performed:
-
-| Check | Result | Evidence |
-|---|---|---|
-| Crypto package tests | 20/20 pass | `packages/crypto` vitest (original 6 + 14 new) |
-| API tests | 72/72 pass | 18 original (unchanged) + 9 key + 23 media + 22 workflow; uses an **in-memory Prisma fake**, not Postgres |
-| Prisma schema | valid | Prisma schema WASM validator |
-| Migration SQL | applies + constraints behave | executed `0_init` + `1_recipient_keys` on PGlite (WASM Postgres): one-ACTIVE-key index, uniques, CHECKs, FKs, cascade verified |
-| Web type-check + production build | pass | `tsc -b`, `vite build` |
-| Crypto strict TypeScript | pass | `tsc --strict` on `packages/crypto/src` |
-| FEK never sent / stored | pass | instrumented-transport test + DB dump assertion; code search found no server unwrap path |
-
-NOT verified in this environment: real PostgreSQL via Prisma (`prisma generate` could not download engines — API `tsc` therefore still reports the same 5 implicit-any errors as before my changes, all caused by missing generated Prisma types), HTTP/JWT/Multer plumbing, a real browser (IndexedDB, rendering, Playwright e2e), Docker image builds, performance with 100 MB files.
-
-## 5. Optional Future Features (Non-Blockers / Out of Scope)
-
-- Native iOS application with `UIScreen.capturedDidChangeNotification` and Secure Enclave integration.
-- Native Android application with `WindowManager.LayoutParams.FLAG_SECURE` and Android Keystore.
-- WebSocket-based real-time push revocation (replacing current 3-second polling).
-- Full forensic administrative dashboard.
-- SMS / Email OTP delivery integrations.
-
----
-
-## 6. Production Deployment Requirements
-
-1. **Environment Variables**:
-   - Generate high-entropy 64-byte random string for `JWT_SECRET`:
-     ```bash
-     node -e "console.log(require('crypto').randomBytes(64).toString('hex'))"
-     ```
-   - Set `NODE_ENV=production`.
-   - Provide persistent volume path for `MEDIA_STORAGE_PATH` (e.g. `/app/storage/media`).
-   - Configure PostgreSQL credentials and SSL connection mode (`sslmode=require`).
-   - Set strict `CORS_ORIGINS` pointing to production domain(s).
-
-2. **Reverse Proxy & TLS**:
-   - Terminate TLS 1.3 at ingress (Nginx, Caddy, Cloudflare).
-   - Ensure HSTS header (`Strict-Transport-Security: max-age=31536000; includeSubDomains; preload`).
-
-3. **Database Migrations**:
-   - Apply migrations prior to starting API container:
-     ```bash
-     npx prisma migrate deploy
-     ```
-   - Never run `prisma db push` or development seeds (`seed.ts`) against production databases.
-
+**Release decision:** V9 is a development/release-candidate baseline, not a production-approved security product.

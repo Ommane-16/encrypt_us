@@ -1,0 +1,12 @@
+# Automatic HTTPS (Let's Encrypt). DOMAIN comes from the environment.
+{$DOMAIN} {
+	encode zstd gzip
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		-Server
+	}
+	request_body {
+		max_size 4MB   # chunked uploads: parts are ~1 MiB
+	}
+	reverse_proxy web:8080
+}

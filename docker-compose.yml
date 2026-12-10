@@ -1,0 +1,125 @@
+services:
+  # ── PostgreSQL ──────────────────────────────────
+  postgres:
+    image: postgres:16-alpine
+    container_name: encryptus-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: encryptus
+      POSTGRES_USER: encryptus
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-encryptus_dev}
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U encryptus"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # ── Redis ───────────────────────────────────────
+  redis:
+    image: redis:7-alpine
+    container_name: encryptus-redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # ── MinIO (S3-compatible object storage) ────────
+  minio:
+    image: minio/minio:latest
+    container_name: encryptus-storage
+    restart: unless-stopped
+    environment:
+      MINIO_ROOT_USER: ${STORAGE_ACCESS_KEY:-encryptus_minio}
+      MINIO_ROOT_PASSWORD: ${STORAGE_SECRET_KEY:-encryptus_minio_secret}
+    command: server /data --console-address ":9001"
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - miniodata:/data
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  # ── EncryptUs API Service ───────────────────────
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    container_name: encryptus-api
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      # DEVELOPMENT stack only (default passwords, published ports, HTTP origins). Use docker-compose.prod.yml for production.
+      NODE_ENV: development
+      TRUST_PROXY_HOPS: 1
+      DATABASE_URL: postgresql://encryptus:${POSTGRES_PASSWORD:-encryptus_dev}@postgres:5432/encryptus?schema=public
+      REDIS_URL: redis://redis:6379
+      JWT_SECRET: ${JWT_SECRET:-change-this-to-a-strong-secret-in-production-min-32-chars}
+      JWT_EXPIRATION: ${JWT_EXPIRATION:-15m}
+      API_PORT: 3000
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost,http://localhost:3001,http://localhost:80}
+      MEDIA_STORAGE_PATH: /app/storage/media
+      TRANSFER_STORAGE_PATH: /app/storage/transfer
+      BCRYPT_ROUNDS: 10
+      THROTTLE_TTL: 60
+      THROTTLE_LIMIT: 100
+    ports:
+      - "3000:3000"
+    volumes:
+      - mediadata:/app/storage/media
+      - transferdata:/app/storage/transfer
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:3000/api/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+
+  # ── EncryptUs Web Frontend ──────────────────────
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+    container_name: encryptus-web
+    restart: unless-stopped
+    depends_on:
+      - api
+    ports:
+      - "3001:8080"
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:8080/"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+
+  # ── Mailhog (Dev email catcher) ─────────────────
+  mailhog:
+    image: mailhog/mailhog:latest
+    container_name: encryptus-mail
+    restart: unless-stopped
+    ports:
+      - "1025:1025"   # SMTP
+      - "8025:8025"   # Web UI
+
+volumes:
+  transferdata:
+  pgdata:
+  redisdata:
+  miniodata:
+  mediadata:

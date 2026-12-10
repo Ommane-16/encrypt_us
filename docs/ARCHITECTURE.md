@@ -57,7 +57,7 @@ graph TD
 - `Media.encryptionVersion` (0 legacy / 1 recipient envelope), `ciphertextSize`, `chunkSize`.
 
 ### Legacy compatibility
-`encryptionVersion = 0` rows keep working through `GET /media/:id/access` and legacy links, are returned with `legacy: true`, and are displayed as "not end-to-end". The V2 endpoints refuse legacy media and the legacy endpoint refuses V2 media (no silent mixing or downgrade).
+`encryptionVersion = 0` (server-key) rows are **no longer readable**: the legacy upload/access/link code was removed. Rows may remain in an old database as inert tombstones; they cannot be opened or linked.
 
 ### Known architectural limits
-Single-blob (not streamed/chunked-upload) transfer up to 100 MB; ciphertext is downloaded whole before decryption; no HTTP range/resume. Link payloads carry ciphertext inline as base64.
+Transfer is chunked, resumable and streamed in both directions (STREAMING.md); sessions/parts live in PostgreSQL (`UploadSession`, `UploadPart`), ciphertext in a private `BlobStore` (local volume; shared volume required for >1 API instance). Default limits: 5 GiB/file, 20 GiB/user. Remaining limit: in-browser *preview* is memory-bound (256 MiB cap).

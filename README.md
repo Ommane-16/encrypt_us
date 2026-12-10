@@ -1,4 +1,15 @@
-# EncryptUs Secure Media Messenger — Core Web V1
+# EncryptUs
+
+**Status (V9): pre-release, API-verified, browser-unverified. Not a release candidate and not production ready** — read [docs/PRODUCTION_READINESS.md](docs/PRODUCTION_READINESS.md) and [docs/FEATURE_COMPLETION_MATRIX.md](docs/FEATURE_COMPLETION_MATRIX.md) first.
+
+What exists and is tested on a real stack (PostgreSQL, Redis, real HTTP/WebSocket): end-to-end encrypted files (chunked, resumable, signed, per-recipient keys) and text messages, secure links, organizations with roles/invitations/tenant isolation/classification policy, real-time delivery, email verification, password reset, TOTP MFA, an administrator API, and a hash-chained audit log. What is **not** done: passkeys, key transparency, S3 storage, real-browser tests, Docker/CI verification. Details: [docs/PROJECT_EXECUTION_STATE.md](docs/PROJECT_EXECUTION_STATE.md), [docs/MESSAGING.md](docs/MESSAGING.md), [docs/STREAMING.md](docs/STREAMING.md).
+
+Apps: `apps/web` (messenger), `apps/admin` (console at `/admin/`), `apps/api` (NestJS), `packages/crypto`, `packages/transfer`.
+
+---
+
+(Older V1/V2 notes follow and are partly superseded.)
+
 
 **High-Security Encrypted Media Transfer Platform** for sending confidential images and videos between authorized users with client-side encryption, granular recipient access controls, and tamper-evident auditing.
 
@@ -34,7 +45,7 @@ file key and holds no recipient private key.
 | Server-side encrypted storage | Server keeps files encrypted at rest | Files are stored only as client-made ciphertext |
 | Recipient-side encryption | Server cannot unwrap the file key | **Implemented** for new media (`encryptionVersion = 1`) |
 | Verified end-to-end encryption | Above + authenticated keys/senders + trusted client delivery | **NOT achieved** (see SECURITY.md "Trust model") |
-| Legacy server-key media | Key stored on the server (pre-V2 items) | Still readable, labelled "not end-to-end", new legacy uploads **disabled** by default |
+| Legacy server-key media | Key stored on the server (pre-V2 items) | **No longer readable** — the legacy code path was removed |
 
 **Release status: release CANDIDATE, not certified production-ready.** Several release gates are BLOCKED or partial (see [docs/PRODUCTION_READINESS.md](docs/PRODUCTION_READINESS.md)). Do not describe it as zero-knowledge or verified end-to-end encrypted.
 
@@ -53,6 +64,7 @@ npx prisma generate
 
 ### Run the tests
 ```bash
+npm run install:all   # installs packages/crypto, apps/api and apps/web (the API and web both import packages/crypto, which has its own dependencies)
 cd packages/crypto && npm install && npm test        # 20 crypto tests
 cd apps/api        && npm install && npx prisma generate && npm test   # 72 tests (in-memory Prisma fake)
 cd apps/web        && npm install && npm run build   # type-check + production build
@@ -171,3 +183,19 @@ npm run build
 ## License & Compliance
 
 Proprietary — EncryptUs Secure Media Platform. All rights reserved.
+
+
+## Running it (development)
+
+```bash
+npm install                     # npm workspaces (crypto, transfer, api, web, admin); .npmrc sets legacy-peer-deps
+cp .env.example .env            # set DATABASE_URL, JWT_SECRET, TRANSFER_STORAGE_PATH
+docker compose up -d postgres redis      # or any PostgreSQL 16 + Redis
+npm run db:generate && (cd apps/api && npx prisma migrate deploy)
+npm run dev                     # API :3000, web :3001
+```
+
+Checks: `npm run typecheck` · `npm test` (crypto + transfer + API unit) · `npm run test:e2e` · `npm run test:pg` (real PostgreSQL via embedded-postgres; run as a non-root user) · `npm run build`.
+
+### Encrypted file transfer
+Files are encrypted in the browser, uploaded in 1 MiB authenticated chunks (resumable, bounded memory), stored as ciphertext only, and decrypted + verified in the recipient's browser. See `docs/STREAMING.md`. **Current status and gaps: `docs/PROJECT_EXECUTION_STATE.md` and `docs/FEATURE_COMPLETION_MATRIX.md`** (organizations, admin UI, MFA/passkeys, password reset and email verification are **not implemented**).

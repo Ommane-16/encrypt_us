@@ -15,7 +15,8 @@ Hand-written (no OpenAPI generated yet). All endpoints require `Authorization: B
 ## Media (V2)
 | Method & path | Purpose |
 |---|---|
-| `POST /media/e2ee` (multipart: `file` = ciphertext, `metadata` = JSON) | Upload ciphertext + envelopes atomically. Metadata: `mediaId, conversationId, encryptionVersion:1, fileAlgorithm:"AES-256-GCM-CHUNKED-V1", chunkSize:1048576, filename, mimeType, plaintextSize, ciphertextSize, ciphertextSha256, policy, envelopes[]`. Rejects any key material fields. Idempotent on `mediaId`+ciphertext. |
+| `POST /transfer/uploads` `{plaintextSize}` → session; `GET /transfer/uploads/:id`; `PUT /transfer/uploads/:id/parts/:k` (raw bytes, `X-Part-SHA256`); `POST /transfer/uploads/:id/complete` `{partsRoot}`; `DELETE /transfer/uploads/:id` | Resumable chunked ciphertext upload (owner-only; others get 404). See STREAMING.md. |
+| `POST /media/e2ee/finalize` | Link a COMPLETED upload to a media record + envelopes + manifest-v2 signature. Metadata: `mediaId, conversationId, uploadId, encryptionVersion:1, fileAlgorithm, chunkSize:1048576, filename, mimeType, plaintextSize, ciphertextSize, partsRoot, senderKeyId, signedAt, signature, policy, envelopes[]`. Rejects key-material fields and `ciphertextSha256`. Idempotent on `mediaId`. |
 | `POST /media/:id/envelopes` `{conversationId, envelopes[]}` | Owner adds/re-grants envelopes (new key after rotation, re-share). Identical retry = no-op; different envelope for same key = 409. |
 | `GET /media/:id/meta` | Non-counting metadata (no view consumed) |
 | `GET /media/:id/envelope` | **My** envelope(s) only |
@@ -26,7 +27,10 @@ Hand-written (no OpenAPI generated yet). All endpoints require `Authorization: B
 | `GET /media/link/:token` | Public (rate-limited). V2 returns `linkEnvelope` and ciphertext, never a key. |
 
 ## Legacy (encryptionVersion 0)
-`POST /media/upload` is **disabled** unless `ALLOW_LEGACY_UPLOADS=true`. `GET /media/:id/access` serves legacy media only (409 for V2 media); responses carry the server-held key and are flagged as not end-to-end.
+The legacy server-key endpoints (`POST /media/upload`, `POST /media/e2ee` multipart, `GET /media/:id/access`) and the buffered ciphertext/base64-link responses have been **removed**; ciphertext is only served as ranges: `GET /media/:id/ciphertext?session=` (Range, If-Match) and `GET /media/link/:token/ciphertext?dl=` (HMAC download token issued by `GET /media/link/:token`).
 
 ## Error codes (`code` in the body)
 `INCOMPLETE_UPLOAD, OWNER_ENVELOPE_REQUIRED, NO_RECIPIENTS, RECIPIENT_KEY_INACTIVE, MEDIA_ID_EXISTS, ENVELOPE_EXISTS, ENVELOPE_MISSING, LEGACY_MEDIA, E2EE_MEDIA`.
+
+## Administrator API (`/api/admin/*`, requires `User.role = 'ADMIN'`, cookie session + CSRF)
+`GET overview` · `GET health` · `GET users?search&limit&cursor` · `PATCH users/:id/status {isActive}` (revokes sessions on deactivation; refuses self) · `POST users/:id/revoke-sessions` · `GET organizations` · `GET audit?type&userId&beforeSeq&limit` · `POST audit/verify` (database-level chain verification only). Grant the role out of band (`UPDATE "User" SET role='ADMIN' …`); it cannot be set through any public endpoint.

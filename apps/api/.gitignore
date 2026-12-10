@@ -1,0 +1,10 @@
+node_modules/
+dist/
+storage/*
+!storage/media/.gitkeep
+*.enc
+.env
+*.log
+*.tsbuildinfo
+coverage/
+

@@ -16,3 +16,21 @@
 **Not covered in a browser**: Firefox/WebKit; mobile layouts; concurrent secure-link access (covered on PostgreSQL instead); QR camera scan; the contact-verification success path through the UI (covered in the client workflow tests); keyboard/accessibility audits (labels and roles were added, no automated a11y run).
 **Test changes you should know about**: 5 mock-based secure-link tests were replaced by PostgreSQL tests (the mocks asserted behaviour that production rolls back); 3 auth tests were rewritten for Argon2id/sessions; one mock was extended for the idempotent-send lookup. Assertions were not weakened.
 **Not performed**: container scans, DAST/fuzzing beyond the format-mutation tests, load testing, Prisma-Client-against-PostgreSQL, CI execution.
+
+## V6 results (2026-11-30) — what was and was not run
+| Suite | Result | Caveats |
+|---|---|---|
+| `packages/crypto` (existing) | **28/28 pass** | Run via a custom `vitest`→`node:test` shim; `hash-wasm` was **stubbed with PBKDF2** (not Argon2id) so the 3 backup tests did not exercise the real KDF |
+| `packages/crypto/test/stream.test.ts` (new) | **25/25 pass** | incl. 192 MiB memory test (+7.0 MiB RSS) and buffered control (+171 MiB for 64 MiB); single run, Node 22, not a browser |
+| `packages/crypto/test/transparency.test.ts` (new) | **11/11 pass** | RFC 6962 vectors; exhaustive proof checks for small trees |
+| `tsc --noEmit` (crypto) | clean except `hash-wasm` not installed | |
+| API unit / e2e / PostgreSQL / browser / lint / audit | **NOT RUN in V6** | no `node_modules`, no npm network, no Postgres/Docker. V5's numbers above are unconfirmed |
+Re-run on a networked machine with the official runner: `npm run install:all && npm test`. The new tests use only the vitest API subset (`describe/it/expect`, `rejects.toThrow`, `.not`) already used by the existing suite; the memory test uses `process.memoryUsage()` (Node environment).
+
+**V7 addendum:** `packages/crypto/test/resume.test.ts` (8 tests, mandatory resume ledger) added; full crypto package now **72/72** under the same harness caveats (PBKDF2 stand-in for Argon2id; custom vitest shim).
+
+**V7b:** `npm run test:browser` (crypto): **9/9 pass** in Playwright Chromium (hash-wasm stubbed; Argon2id not exercised). Unit suites unchanged: 72/72 under the Node harness.
+
+## Transfer module results (executed in this environment)
+- Node: crypto 72/72, transfer 22/22. Real Chromium: IndexedDB ledger 9/9; transfer acceptance 12/12 (200 MiB: interrupt → reload → resume → cross-profile verify; wrong key, tampered storage, third party, edited source all refused). Mutation checks: 4/4 caught.
+- Memory: strict target (browser growth < 100 MiB for 200 MiB) **NOT MET** — measured 358–442 MiB (≈1.8–2.2× file; ~51% reclaimable after GC). JS heap is bounded; the growth is renderer native memory. Regression guard is 3× (recalibrated from an initial 1.5× guess after repeated measurement; whole-file buffering is ≈5×).

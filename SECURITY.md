@@ -1,3 +1,5 @@
+> **Status (V9):** current verified scope, findings and limits are in `docs/PRODUCTION_READINESS.md`, `docs/THREAT_MODEL.md` and `docs/FEATURE_COMPLETION_MATRIX.md`. Where this file and those disagree, those win. Text messages and files are end-to-end encrypted *to the documented trust level* (no key transparency, no forward secrecy; a malicious server delivering modified frontend code defeats browser E2EE). Report vulnerabilities privately to the maintainers.
+
 # EncryptUs — Security Architecture & Threat Model
 
 > **Status:** V2 adds recipient-side encryption for new media. This is **not** verified end-to-end encryption, not zero-knowledge, and not production-ready — see "Trust model" below and ROADMAP.md.

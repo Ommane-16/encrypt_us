@@ -1,0 +1,563 @@
+generator client {
+  provider   = "prisma-client-js"
+  // WASM query compiler + driver adapter: no Rust query engine binary is needed at runtime (see PrismaService).
+  engineType = "client"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ═══════════════════════════════════════════════════
+// ─── Users & Organizations ────────────────────────
+// ═══════════════════════════════════════════════════
+
+model User {
+  id             String    @id @default(uuid())
+  email          String    @unique
+  username       String    @unique
+  passwordHash   String
+  name           String
+  avatarUrl      String?
+  isOnline       Boolean   @default(false)
+  lastSeenAt     DateTime  @default(now())
+  isVerified     Boolean   @default(false)
+  isActive       Boolean   @default(true)
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+  failedLogins      Int       @default(0)
+  lockedUntil       DateTime?
+  passwordChangedAt DateTime?
+  role              String    @default("USER") // USER | ADMIN (CHECK constraint in migration 7)
+  totpSecretEnc     String?
+  totpEnabledAt     DateTime?
+  totpLastStep      BigInt?
+  authTokens        AuthToken[]
+  mfaRecoveryCodes  MfaRecoveryCode[]
+
+  sessions             Session[]
+  organizations        OrganizationMember[]
+  devices              Device[]
+  mediaOwned           Media[]              @relation("MediaOwner")
+  mediaReceived        MediaRecipient[]
+  viewingSessions      ViewingSession[]
+  auditLogs            AuditLog[]
+  conversationMembers  ConversationMember[]
+  messagesSent         Message[]
+  invitationsSent      Invitation[]         @relation("InvitationSender")
+  invitationsReceived  Invitation[]         @relation("InvitationRecipient")
+  notifications        Notification[]
+  publicKeys           UserPublicKey[]
+  mediaEnvelopes       MediaKeyEnvelope[]
+  keyBackup            KeyBackup?
+}
+
+model Organization {
+  id          String   @id @default(uuid())
+  name        String
+  slug        String   @unique
+  avatarUrl   String?
+  description String?
+  createdById String?
+  defaultClassification     String  @default("INTERNAL")
+  allowExternalSharing      Boolean @default(true)
+  maxLinkExpiryHours        Int?
+  requirePassphraseForLinks Boolean @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  invitations    OrganizationInvitation[]
+  members        OrganizationMember[]
+  policies       AccessPolicy[]
+  conversations  Conversation[]
+}
+
+model OrganizationInvitation {
+  id             String       @id @default(uuid())
+  organizationId String
+  email          String
+  role           String
+  status         String       @default("PENDING") // PENDING, ACCEPTED, REJECTED, REVOKED
+  invitedById    String
+  createdAt      DateTime     @default(now())
+  expiresAt      DateTime
+  respondedAt    DateTime?
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  @@index([email])
+}
+
+model OrganizationMember {
+  id             String       @id @default(uuid())
+  userId         String
+  organizationId String
+  role           String       @default("MEMBER") // OWNER, ADMIN, MANAGER, MEMBER, EXTERNAL (CHECK constraint)
+  joinedAt       DateTime     @default(now())
+
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, organizationId])
+}
+
+// ═══════════════════════════════════════════════════
+// ─── Devices & Keys ───────────────────────────────
+// ═══════════════════════════════════════════════════
+
+model Device {
+  id             String    @id @default(uuid())
+  userId         String
+  name           String
+  deviceModel    String?
+  os             String
+  osVersion      String?
+  appVersion     String
+  browserInfo    String?
+  status         String    @default("AUTHORIZED") // AUTHORIZED, REVOKED, COMPROMISED
+  isRevoked      Boolean   @default(false)
+  createdAt      DateTime  @default(now())
+  lastSeenAt     DateTime  @default(now())
+
+  user           User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  deviceKeys     DeviceKey[]
+  sessions       ViewingSession[]
+}
+
+model DeviceKey {
+  id             String   @id @default(uuid())
+  deviceId       String
+  publicKey      String
+  keyType        String   // RSA_OAEP, ECDH_P256
+  createdAt      DateTime @default(now())
+  isRevoked      Boolean  @default(false)
+
+  device         Device   @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+  mediaKeys      MediaKey[]
+}
+
+// ═══════════════════════════════════════════════════
+// ─── Conversations & Messages ─────────────────────
+// ═══════════════════════════════════════════════════
+
+model Conversation {
+  id              String    @id @default(uuid())
+  type            String    @default("DIRECT") // DIRECT, GROUP, ORGANIZATION
+  name            String?
+  avatarUrl       String?
+  organizationId  String?
+  isArchived      Boolean   @default(false)
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  organization    Organization?        @relation(fields: [organizationId], references: [id])
+  members         ConversationMember[]
+  messages        Message[]
+}
+
+model ConversationMember {
+  id              String    @id @default(uuid())
+  conversationId  String
+  userId          String
+  role            String    @default("MEMBER") // ADMIN, MEMBER
+  isPinned        Boolean   @default(false)
+  isMuted         Boolean   @default(false)
+  lastReadAt      DateTime  @default(now())
+  joinedAt        DateTime  @default(now())
+
+  conversation    Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  user            User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([conversationId, userId])
+}
+
+model Message {
+  id              String    @id @default(uuid())
+  conversationId  String
+  senderId        String
+  type            String    @default("TEXT") // TEXT, SECURE_MEDIA, SECURITY_EVENT, SYSTEM, FILE_REQUEST
+  content         String?
+  mediaId         String?   @unique
+  replyToId       String?
+  isDeleted       Boolean   @default(false)
+  // End-to-end encrypted text (type SECURE_TEXT): the server stores ciphertext + per-recipient wrapped keys only.
+  encryptionVersion Int      @default(0)
+  ciphertext      String?
+  iv              String?
+  senderKeyId     String?
+  signature       String?
+  signedAt        DateTime?
+  signedManifest  Json?
+  envelopes       MessageEnvelope[]
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  conversation    Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  sender          User         @relation(fields: [senderId], references: [id])
+  media           Media?       @relation(fields: [mediaId], references: [id])
+  replyTo         Message?     @relation("MessageReply", fields: [replyToId], references: [id])
+  replies         Message[]    @relation("MessageReply")
+}
+
+// ═══════════════════════════════════════════════════
+// ─── Media & Encryption ──────────────────────────
+// ═══════════════════════════════════════════════════
+
+model Media {
+  classification String? // PUBLIC | INTERNAL | CONFIDENTIAL | HIGHLY_CONFIDENTIAL | RESTRICTED (set for organization media)
+  id                  String   @id @default(uuid())
+  ownerId             String
+  filename            String
+  mimeType            String
+  fileSize            BigInt
+  ciphertextHash      String
+  encryptionAlgorithm String   // AES-256-GCM
+  nonce               String?
+  storagePath         String
+  // 0 = LEGACY (file key stored server-side, NOT end-to-end encrypted)
+  // 1 = RECIPIENT_ENVELOPE (file key wrapped per recipient in the browser; server cannot unwrap)
+  encryptionVersion   Int      @default(0)
+  ciphertextSize      BigInt?
+  chunkSize           Int?
+  senderKeyId         String?
+  senderSignature     String?
+  signedManifest      Json?
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  owner               User             @relation("MediaOwner", fields: [ownerId], references: [id])
+  recipients          MediaRecipient[]
+  mediaKeys           MediaKey[]
+  envelopes           MediaKeyEnvelope[]
+  senderKey           UserPublicKey?   @relation("MediaSenderKey", fields: [senderKeyId], references: [id])
+  auditLogs           AuditLog[]
+  revocations         Revocation[]
+  policies            AccessPolicy[]
+  message             Message?
+}
+
+// ═══════════════════════════════════════════════════
+// ─── Recipient public keys & wrapped file keys ────
+// ═══════════════════════════════════════════════════
+
+/// A user's ECDH P-256 public key. Private keys NEVER reach the server.
+/// At most one ACTIVE key per user (partial unique index in migration 1_recipient_keys).
+model UserPublicKey {
+  id            String    @id @default(uuid())
+  userId        String
+  version       Int
+  algorithm     String    @default("ECDH-P256")
+  publicKey     String    // base64 of the 65-byte uncompressed point (ECDH)
+  signingPublicKey String?  // ECDSA P-256 key used ONLY for signatures (key format 2)
+  keyFormat     Int       @default(1) // 1 = ECDH only (legacy), 2 = ECDH + signing key
+  fingerprint   String    // hex sha256(raw public key)
+  status        String    @default("ACTIVE") // ACTIVE, ROTATED, REVOKED
+  createdAt     DateTime  @default(now())
+  rotatedAt     DateTime?
+  revokedAt     DateTime?
+  revokedReason String?
+
+  user          User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  envelopes     MediaKeyEnvelope[]
+  signedMedia   Media[]   @relation("MediaSenderKey")
+
+  @@unique([userId, version])
+  @@unique([userId, fingerprint])
+  @@index([userId, status])
+}
+
+/// One independently wrapped copy of a media file key (FEK) for one recipient key.
+model MediaKeyEnvelope {
+  id                  String    @id @default(uuid())
+  mediaId             String
+  recipientId         String
+  recipientKeyId      String
+  envelopeVersion     Int       @default(1)
+  algorithm           String    // ECDH-P256+HKDF-SHA256+AES-256-GCM
+  ephemeralPublicKey  String
+  salt                String
+  iv                  String
+  wrappedKey          String
+  status              String    @default("ACTIVE") // ACTIVE, REVOKED
+  createdAt           DateTime  @default(now())
+  revokedAt           DateTime?
+
+  media               Media         @relation(fields: [mediaId], references: [id], onDelete: Cascade)
+  recipient           User          @relation(fields: [recipientId], references: [id], onDelete: Cascade)
+  recipientKey        UserPublicKey @relation(fields: [recipientKeyId], references: [id])
+
+  @@unique([mediaId, recipientId, recipientKeyId])
+  @@index([mediaId])
+  @@index([recipientId, status])
+}
+
+model Session {
+  id            String    @id @default(uuid())
+  userId        String
+  csrfToken     String
+  createdAt     DateTime  @default(now())
+  lastSeenAt    DateTime  @default(now())
+  expiresAt     DateTime
+  revokedAt     DateTime?
+  revokedReason String?
+  ipAddress     String?
+  userAgent     String?
+
+  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, revokedAt])
+  @@index([expiresAt])
+}
+
+model KeyBackup {
+  userId    String   @id
+  keyId     String
+  blob      Json
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now())
+
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model AccessPolicy {
+  id                          String    @id @default(uuid())
+  organizationId              String?
+  mediaId                     String?
+  securityPreset              String    @default("STANDARD") // STANDARD, HIGH, MAXIMUM
+  cameraVerificationRequired  Boolean   @default(false)
+  locationRequired            Boolean   @default(false)
+  locationAccuracy            String?   // APPROXIMATE, PRECISE
+  watermarkRequired           Boolean   @default(true)
+  movingWatermark             Boolean   @default(true)
+  downloadDisabled            Boolean   @default(true)
+  forwardDisabled             Boolean   @default(true)
+  maxViews                    Int?
+  maxViewingDurationSecs      Int?
+  expirationDate              DateTime?
+  expirationMode              String?   // AFTER_SEND, AFTER_FIRST_ACCESS
+  oneTimeViewing              Boolean   @default(false)
+  blockRooted                 Boolean   @default(true)
+  requireDeviceRegistration   Boolean   @default(true)
+  screenshotWarning           Boolean   @default(true)
+  auditAccess                 Boolean   @default(true)
+
+  organization                Organization? @relation(fields: [organizationId], references: [id])
+  media                       Media?        @relation(fields: [mediaId], references: [id])
+}
+
+model MediaRecipient {
+  id             String   @id @default(uuid())
+  mediaId        String
+  recipientId    String
+  viewCount      Int      @default(0)
+  firstAccessAt  DateTime?
+  grantedAt      DateTime @default(now())
+  isRevoked      Boolean  @default(false)
+
+  media          Media    @relation(fields: [mediaId], references: [id])
+  recipient      User     @relation(fields: [recipientId], references: [id])
+  sessions       ViewingSession[]
+
+  @@unique([mediaId, recipientId])
+}
+
+model MediaKey {
+  id             String   @id @default(uuid())
+  mediaId        String
+  deviceKeyId    String
+  encryptedFek   String   // File Encryption Key wrapped with the Device's Public Key
+  createdAt      DateTime @default(now())
+
+  media          Media    @relation(fields: [mediaId], references: [id])
+  deviceKey      DeviceKey @relation(fields: [deviceKeyId], references: [id])
+
+  @@unique([mediaId, deviceKeyId])
+}
+
+// ═══════════════════════════════════════════════════
+// ─── Sessions & Security ─────────────────────────
+// ═══════════════════════════════════════════════════
+
+model ViewingSession {
+  id                String   @id @default(uuid())
+  mediaRecipientId  String
+  userId            String
+  deviceId          String
+  ipAddress         String?
+  networkProvider   String?
+  country           String?
+  startedAt         DateTime @default(now())
+  endedAt           DateTime?
+  status            String   // AUTHENTICATING, CAMERA_VERIFICATION, LOCATION_REQUIRED, VIEWING, REVOKED, EXPIRED
+
+  mediaRecipient    MediaRecipient @relation(fields: [mediaRecipientId], references: [id])
+  user              User           @relation(fields: [userId], references: [id])
+  device            Device         @relation(fields: [deviceId], references: [id])
+  locations         SecurityEventLocation[]
+}
+
+model SecurityEventLocation {
+  id                String   @id @default(uuid())
+  sessionId         String?
+  auditLogId        String?  @unique
+  latitude          Float?
+  longitude         Float?
+  accuracy          Float?
+  altitude          Float?
+  locationSource    String?  // GPS, NETWORK, IP
+  permissionStatus  String   // GRANTED, DENIED, UNAVAILABLE
+  timestamp         DateTime @default(now())
+
+  session           ViewingSession? @relation(fields: [sessionId], references: [id])
+  auditLog          AuditLog?       @relation(fields: [auditLogId], references: [id])
+}
+
+model AuditLog {
+  id                String   @id @default(uuid())
+  eventType         String
+  userId            String?
+  mediaId           String?
+  deviceId          String?
+  sessionId         String?
+  reason            String?
+  ipAddress         String?
+  timestamp         DateTime @default(now())
+  seq               BigInt?  @unique // gap-free, assigned by the audit_chain_insert trigger
+  eventHash         String?  // sha256 over a canonical serialisation + previousEventHash (trigger-computed)
+  previousEventHash String?
+
+  user              User?    @relation(fields: [userId], references: [id])
+  media             Media?   @relation(fields: [mediaId], references: [id])
+  location          SecurityEventLocation?
+}
+
+// ═══════════════════════════════════════════════════
+// ─── Invitations ─────────────────────────────────
+// ═══════════════════════════════════════════════════
+
+model Invitation {
+  id            String   @id @default(uuid())
+  senderId      String
+  recipientId   String?
+  mediaId       String?
+  type          String   // SECURE_LINK, QR_CODE, EMAIL, SMS, MESSAGING_APP
+  token         String   @unique @default(uuid())
+  status        String   @default("PENDING") // PENDING, ACCEPTED, REVOKED, EXPIRED
+  expiresAt     DateTime
+  message       String?
+  createdAt     DateTime @default(now())
+
+  // Secure-link state (atomic SQL updates; see link.repository.ts)
+  maxViews       Int?
+  viewCount      Int       @default(0)
+  failedAttempts Int       @default(0)
+  passphraseHash String?   // Argon2id PHC string (never SHA-256)
+  linkEnvelope   Json?     // {iv, wrapped}: FEK wrapped under the URL-fragment secret (E2EE media)
+  revokedAt      DateTime?
+  lastAccessAt   DateTime?
+
+  sender        User     @relation("InvitationSender", fields: [senderId], references: [id])
+  recipient     User?    @relation("InvitationRecipient", fields: [recipientId], references: [id])
+}
+
+// ═══════════════════════════════════════════════════
+// ─── Revocations & Notifications ─────────────────
+// ═══════════════════════════════════════════════════
+
+model Revocation {
+  id             String   @id @default(uuid())
+  mediaId        String
+  targetType     String   // USER, DEVICE, GLOBAL
+  targetId       String?
+  revokedAt      DateTime @default(now())
+
+  media          Media    @relation(fields: [mediaId], references: [id])
+}
+
+model Notification {
+  id          String   @id @default(uuid())
+  userId      String
+  type        String
+  title       String
+  message     String
+  metadata    String?  // JSON encoded metadata
+  isRead      Boolean  @default(false)
+  createdAt   DateTime @default(now())
+
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+// ═══════════════════════════════════════════════════
+// ─── Chunked, resumable encrypted transfer ────────
+// ═══════════════════════════════════════════════════
+
+/// One resumable upload of a client-side-encrypted object. State lives in PostgreSQL (not in process memory or JSON files),
+/// so it is safe across API instances. status: OPEN -> ASSEMBLING -> COMPLETE -> ATTACHED (linked to a Media row) | ABORTED.
+model UploadSession {
+  id             String    @id @default(uuid())
+  ownerId        String
+  plaintextSize  BigInt
+  ciphertextSize BigInt
+  partCount      Int
+  status         String    @default("OPEN")
+  partsRoot      String?
+  storageKey     String?   // key of the assembled ciphertext object in the BlobStore
+  mediaId        String?   @unique
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @default(now())
+  expiresAt      DateTime
+  completedAt    DateTime?
+
+  parts          UploadPart[]
+
+  @@index([ownerId, status])
+  @@index([expiresAt])
+}
+
+model UploadPart {
+  uploadId   String
+  partIndex  Int
+  sha256     String
+  size       Int
+  createdAt  DateTime @default(now())
+
+  upload     UploadSession @relation(fields: [uploadId], references: [id], onDelete: Cascade)
+
+  @@id([uploadId, partIndex])
+}
+
+model AuthToken {
+  id        String    @id @default(uuid())
+  userId    String
+  purpose   String    // EMAIL_VERIFY | PASSWORD_RESET
+  tokenHash String    @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@index([userId, purpose])
+}
+
+model MfaRecoveryCode {
+  id        String    @id @default(uuid())
+  userId    String
+  codeHash  String    @unique
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@index([userId])
+}
+
+model MessageEnvelope {
+  id                 String  @id @default(uuid())
+  messageId          String
+  recipientId        String
+  recipientKeyId     String
+  envelopeVersion    Int     @default(1)
+  ephemeralPublicKey String
+  salt               String
+  iv                 String
+  wrappedKey         String
+  message            Message @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  @@unique([messageId, recipientId, recipientKeyId])
+  @@index([recipientId, messageId])
+}
